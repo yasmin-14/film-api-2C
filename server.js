@@ -1,7 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
-const db = require('./db.js'); // Menggunakan modul pg baru
+const db = require('./db.js'); 
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { authenticateToken, authorizeRole } = require('./middleware/auth.js');
@@ -19,7 +19,7 @@ app.get('/status', (req, res) => {
   res.json({ ok: true, service: 'film-api' });
 });
 
-// === AUTH ROUTES (Refactored for pg) ===
+// === AUTH ROUTES ===
 app.post('/auth/register', async (req, res, next) => {
   const { username, password } = req.body;
   if (!username || !password || password.length < 6) {
@@ -32,7 +32,7 @@ app.post('/auth/register', async (req, res, next) => {
     const result = await db.query(sql, [username.toLowerCase(), hashedPassword, 'user']);
     res.status(201).json(result.rows[0]);
   } catch (err) {
-    if (err.code === '23505') { // Kode error unik PostgreSQL
+    if (err.code === '23505') {
       return res.status(409).json({ error: 'Username sudah digunakan' });
     }
     next(err);
@@ -79,7 +79,7 @@ app.post('/auth/login', async (req, res, next) => {
   }
 });
 
-// === MOVIE ROUTES (Refactored for pg) ===
+// === MOVIE ROUTES ===
 app.get('/movies', async (req, res, next) => {
   const sql = `
     SELECT m.id, m.title, m.year, d.id as director_id, d.name as director_name
@@ -99,7 +99,7 @@ app.get('/movies/:id', async (req, res, next) => {
   const sql = `
     SELECT m.id, m.title, m.year, d.id as director_id, d.name as director_name
     FROM movies m
-    LEFT LEFT JOIN directors d ON m.director_id = d.id
+    LEFT JOIN directors d ON m.director_id = d.id
     WHERE m.id = $1
   `;
   try {
@@ -154,8 +154,81 @@ app.delete('/movies/:id', [authenticateToken, authorizeRole('admin')], async (re
   }
 });
 
-// // === DIRECTOR ROUTES (TUGAS PRAKTIKUM) ===
-// // (Mahasiswa harus me-refactor endpoint /directors dengan pola yang sama)
+// === DIRECTOR ROUTES (TUGAS PRAKTIKUM) ===
+
+// GET ALL directors
+app.get('/directors', async (req, res, next) => {
+  const sql = 'SELECT id, name, "birthYear" FROM directors ORDER BY id ASC';
+  try {
+    const result = await db.query(sql);
+    res.json(result.rows);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET director by ID
+app.get('/directors/:id', async (req, res, next) => {
+  const sql = 'SELECT id, name, "birthYear" FROM directors WHERE id = $1';
+  try {
+    const result = await db.query(sql, [req.params.id]);
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Director tidak ditemukan' });
+    }
+    res.json(result.rows[0]);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// CREATE director (ADMIN ONLY)
+app.post('/directors', [authenticateToken, authorizeRole('admin')], async (req, res, next) => {
+  const { name, birthYear } = req.body;
+
+  if (!name) {
+    return res.status(400).json({ error: 'name wajib diisi' });
+  }
+
+  const sql = 'INSERT INTO directors (name, "birthYear") VALUES ($1, $2) RETURNING *';
+
+  try {
+    const result = await db.query(sql, [name, birthYear || null]);
+    res.status(201).json(result.rows[0]);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// UPDATE director (ADMIN ONLY)
+app.put('/directors/:id', [authenticateToken, authorizeRole('admin')], async (req, res, next) => {
+  const { name, birthYear } = req.body;
+  const sql = 'UPDATE directors SET name = $1, "birthYear" = $2 WHERE id = $3 RETURNING *';
+
+  try {
+    const result = await db.query(sql, [name, birthYear || null, req.params.id]);
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'Director tidak ditemukan' });
+    }
+    res.json(result.rows[0]);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE director (ADMIN ONLY)
+app.delete('/directors/:id', [authenticateToken, authorizeRole('admin')], async (req, res, next) => {
+  const sql = 'DELETE FROM directors WHERE id = $1 RETURNING *';
+
+  try {
+    const result = await db.query(sql, [req.params.id]);
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: 'Director tidak ditemukan' });
+    }
+    res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+});
 
 // === FALLBACK & ERROR HANDLING ===
 app.use((req, res) => {
